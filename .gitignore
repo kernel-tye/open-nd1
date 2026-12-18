@@ -1,0 +1,13 @@
+*.elf
+*.o
+*.d
+*.map
+*.log
+*.jlink
+*.nes
+*decrypted*
+*dump*
+sram_*.bin
+__pycache__/
+.DS_Store
+Thumbs.db

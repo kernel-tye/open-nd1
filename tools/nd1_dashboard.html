@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>OpenND1 · 大海威视核辐射实时遥测台</title>
+<style>
+  :root { --bg:#080d14; --card:#101926; --bd:#22344d; --cyan:#00e5ff; --green:#00e676; --amber:#ffb300; --red:#ff5252; --purple:#c084fc; --text:#e6edf3; --muted:#7d8fa8; }
+  * { box-sizing:border-box; margin:0; padding:0; font-family:'Segoe UI',system-ui,sans-serif; }
+  body { background:var(--bg); color:var(--text); min-height:100vh; padding:18px; }
+  header { display:flex; align-items:center; justify-content:space-between; background:var(--card); border:1px solid var(--bd); border-radius:12px; padding:14px 20px; margin-bottom:16px; flex-wrap:wrap; gap:10px; }
+  .brand h1 { font-size:20px; color:var(--cyan); letter-spacing:1px; }
+  .brand span { font-size:12px; color:var(--amber); }
+  .btns { display:flex; gap:8px; flex-wrap:wrap; }
+  button { background:#18263a; color:var(--text); border:1px solid var(--bd); border-radius:8px; padding:8px 14px; font-size:13px; cursor:pointer; font-weight:600; transition:.15s; }
+  button:hover { border-color:var(--cyan); color:var(--cyan); }
+  button.primary { background:#004d5a; border-color:var(--cyan); color:#fff; }
+  button.danger { border-color:var(--red); color:var(--red); }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:14px; margin-bottom:16px; }
+  .card { background:var(--card); border:1px solid var(--bd); border-radius:12px; padding:16px; }
+  .label { font-size:12px; color:var(--muted); text-transform:uppercase; letter-spacing:1px; margin-bottom:6px; }
+  .val { font-size:36px; font-weight:800; font-variant-numeric:tabular-nums; }
+  .sub { font-size:13px; color:var(--muted); margin-top:4px; }
+  .chart-wrap { background:var(--card); border:1px solid var(--bd); border-radius:12px; padding:16px; margin-bottom:16px; }
+  canvas { width:100%; height:220px; display:block; }
+  .trng-box { font-family:Consolas,monospace; font-size:14px; color:var(--purple); background:#0a111a; padding:10px; border-radius:8px; border:1px solid var(--bd); max-height:90px; overflow-y:auto; word-break:break-all; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>OPEN-ND1 · 大海威视核辐射遥测台</h1>
+    <span>AT32F403ARGT7 裸机固件 · J321 盖格管 · WebSerial 离线直连</span>
+  </div>
+  <div class="btns">
+    <button id="btnConn" class="primary">连接 OpenND1 (Type-C)</button>
+    <button onclick="syncRTC()">同步北京时钟</button>
+    <button onclick="sendCmd('F')">旋转屏幕</button>
+    <button onclick="sendCmd('M')">静音切换</button>
+    <button onclick="sendCmd('H')">高压开关</button>
+    <button onclick="sendCmd('R')">清零统计</button>
+    <button onclick="exportCSV()">导出 CSV 日志</button>
+  </div>
+</header>
+
+<div class="grid">
+  <div class="card">
+    <div class="label">实时剂量率 (μSv/h)</div>
+    <div class="val" id="vUsvh" style="color:var(--green)">--.--</div>
+    <div class="sub">峰值: <b id="vMax">--.--</b> μSv/h</div>
+  </div>
+  <div class="card">
+    <div class="label">每分钟计数 (CPM)</div>
+    <div class="val" id="vCpm" style="color:var(--cyan)">0</div>
+    <div class="sub">总粒子: <b id="vCnt">0</b> · 累计: <b id="vDose">0</b> nSv</div>
+  </div>
+  <div class="card">
+    <div class="label">电池与板载时钟</div>
+    <div class="val" id="vBat" style="color:var(--green)">-.-- V</div>
+    <div class="sub">RTC: <b id="vRtc">--:--:--</b> · PCB: <b id="vTemp">--</b>°C / <b id="vRh">--</b>%</div>
+  </div>
+  <div class="card">
+    <div class="label">量子衰变真随机数 (TRNG)</div>
+    <div class="val" id="vBits" style="color:var(--purple)">0 bit</div>
+    <div class="sub" id="vHex" style="font-family:Consolas,monospace;color:var(--cyan)">0000000000000000</div>
+  </div>
+</div>
+
+<div class="chart-wrap">
+  <div class="label" style="display:flex;justify-content:space-between">
+    <span>实时辐射剂量率趋势曲线（最近 120 秒）</span>
+    <span id="statusTxt" style="color:var(--amber)">未连接</span>
+  </div>
+  <canvas id="chart" width="1100" height="220"></canvas>
+</div>
+
+<div class="card">
+  <div class="label" style="display:flex;justify-content:space-between;align-items:center">
+    <span>量子随机熵池流（放射性衰变冯·诺依曼去偏）</span>
+    <button onclick="copyHex()" style="padding:4px 10px;font-size:12px">复制熵流 HEX</button>
+  </div>
+  <div class="trng-box" id="trngLog">等待连接 OpenND1...</div>
+</div>
+
+<script>
+let port, writer, reader, hist = [], csvRows = ['time,rtc,usvh,cpm,cnt,dose_nsv,bat_mv,trng_bits,trng_hex'], hexPool = '';
+const $ = id => document.getElementById(id);
+
+async function sendCmd(c) {
+  if (!writer) return;
+  await writer.write(new TextEncoder().encode('\r\n' + c + '\r\n'));
+}
+async function syncRTC() {
+  const ts = Math.floor(Date.now() / 1000) + 8 * 3600;
+  await sendCmd('T' + ts);
+}
+
+$('btnConn').onclick = async () => {
+  try {
+    port = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x2E3C }] });
+    await port.open({ baudRate: 115200 });
+    writer = port.writable.getWriter();
+    $('statusTxt').textContent = '已连接 · 实时 1Hz 遥测中';
+    $('statusTxt').style.color = 'var(--green)';
+    $('btnConn').textContent = '已连接';
+    await syncRTC();
+    readLoop();
+  } catch (e) { alert('连接失败: ' + e.message); }
+};
+
+async function readLoop() {
+  const dec = new TextDecoderStream();
+  port.readable.pipeTo(dec.writable);
+  reader = dec.readable.getReader();
+  let buf = '';
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += value;
+    let idx;
+    while ((idx = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, idx).trim();
+      buf = buf.slice(idx + 1);
+      if (line.startsWith('{')) {
+        try { onTelemetry(JSON.parse(line)); } catch {}
+      }
+    }
+  }
+}
+
+function onTelemetry(d) {
+  const u = Number(d.usvh || 0);
+  $('vUsvh').textContent = u.toFixed(2);
+  $('vUsvh').style.color = u >= 0.5 ? 'var(--red)' : (u >= 0.3 ? 'var(--amber)' : 'var(--green)');
+  $('vMax').textContent = Number(d.max_usvh ?? u).toFixed(2);
+  $('vCpm').textContent = d.cpm;
+  $('vCnt').textContent = d.cnt;
+  $('vDose').textContent = d.dose_nsv ?? Math.round((d.cnt || 0) * 1000 / 12600);
+  const bv = (d.bat_mv / 1000).toFixed(2);
+  $('vBat').textContent = bv + ' V';
+  $('vBat').style.color = d.bat_mv < 3450 ? 'var(--red)' : 'var(--green)';
+  $('vRtc').textContent = d.rtc || '--:--:--';
+  if (d.temp_c !== undefined) $('vTemp').textContent = d.temp_c;
+  if (d.rh !== undefined) $('vRh').textContent = d.rh;
+  $('vBits').textContent = d.trng_bits + ' bit';
+  $('vHex').textContent = d.trng_hex;
+  if (d.trng_hex && !hexPool.endsWith(d.trng_hex)) {
+    hexPool += d.trng_hex;
+    $('trngLog').textContent = hexPool.slice(-512);
+  }
+  hist.push(u);
+  if (hist.length > 120) hist.shift();
+  csvRows.push(`${new Date().toISOString()},${d.rtc},${u},${d.cpm},${d.cnt},${d.dose_nsv||0},${d.bat_mv},${d.trng_bits},${d.trng_hex}`);
+  drawChart();
+}
+
+function drawChart() {
+  const cv = $('chart'), ctx = cv.getContext('2d'), W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.strokeStyle = '#1b2b40'; ctx.lineWidth = 1;
+  for (let i = 1; i < 4; i++) {
+    const y = H * i / 4;
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+  }
+  const maxY = Math.max(0.5, ...hist, 0.25) * 1.15;
+  ctx.strokeStyle = '#00e5ff'; ctx.lineWidth = 2.5; ctx.beginPath();
+  hist.forEach((v, i) => {
+    const x = (i / Math.max(1, 119)) * W;
+    const y = H - (v / maxY) * (H - 16) - 8;
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+}
+
+function exportCSV() {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csvRows.join('\n')], { type: 'text/csv' }));
+  a.download = `opennd1_log_${Date.now()}.csv`;
+  a.click();
+}
+function copyHex() { navigator.clipboard.writeText(hexPool); }
+</script>
+</body>
+</html>
