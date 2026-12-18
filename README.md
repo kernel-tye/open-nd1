@@ -51,59 +51,17 @@
 
 ## 🧩 硬件架构框图 (Hardware Block Diagram)
 
-```mermaid
-flowchart LR
-    subgraph HV["⚡ 380V 高压与盖格计数"]
-        BOOST["Boost 电感升压<br/>~380V DC"] --> GM["J321 盖格管<br/>210 CPM/(μSv/h)"]
-        GM -->|"负脉冲 PC7"| MCU
-    end
-
-    subgraph MCU["🧠 AT32F403ARGT7 (Cortex-M4F)"]
-        CORE["Active: 240 MHz PLL<br/>Sleep: 2 MHz HEXT/4"]
-        TMR4["TMR4_CH2 (PB7)<br/>9.000 kHz / 73.75%"]
-        TMR8["TMR8_CH2 (PC7)<br/>硬件脉冲计数"]
-        RTC["LEXT 32.768 kHz<br/>掉电实时时钟"]
-    end
-
-    TMR4 -->|"PWM"| BOOST
-
-    MCU <-->|"XMC 8080 8-bit 并口<br/>PB15 背光 PWM"| LCD["🖥️ 2.0&quot; IPS LCD<br/>320×240 横/竖屏"]
-    MCU <-->|"SPI3 @ 30 MHz<br/>PB3/4/5/6"| FLASH["💾 8 MB SPI NOR Flash<br/>前 6 MB: 136.5 天黑匣子"]
-    MCU <-->|"USBD PA11/PA12<br/>VID 2E3C"| USB["🔌 Type-C USB<br/>CDC 串口 + 16MB FAT16 U盘"]
-    MCU <-->|"UART5 (REMAP5)<br/>PB8/PB9 + PC10"| BLE["📡 JieLi BLE 透传<br/>DaHaiVision-ND1 (1 Hz)"]
-    BLE -.->|"无线"| ESP["🌐 ESP32 WiFi 网关"]
-    MCU <-->|"SW-I2C PB10/PB11"| AHT["🌡️ AHT20 温湿度"]
-    BAT["🔋 3.7V 锂电 / 亿纬 50E<br/>PB0 ADC1_IN8"] --> MCU
-    KEYS["🎮 5 物理按键<br/>PA0 / PA15 / PC0..2"] --> MCU
-    MCU -->|"TMR3 PA6"| BEEP["🔊 蜂鸣器"]
-```
+<p align="center">
+  <img src="assets/architecture.png" alt="OpenND1 Hardware Architecture Block Diagram" width="100%" />
+</p>
 
 ---
 
 ## 📌 芯片引脚图与完整引脚表 (Pinout Diagram)
 
-### AT32F403ARGT7 (LQFP-64) 核心功能引脚速查
-
-```text
-                      ┌───────────────────────────┐
-   PC0  (BACK/救砖) ──┤ 8                     48  ├── VDD
-   PC1  (DOWN)      ──┤ 9                     47  ├── VSS
-   PC2  (OK)        ──┤ 10                    46  ├── PA13 (SWDIO)
-   PC3  (LCD D0)    ──┤ 11                    45  ├── PA12 (USB D+)
-   PA0  (POWER/WKUP)──┤ 14                    44  ├── PA11 (USB D-)
-   PA2..5 (LCD Bus) ──┤ 16..21   AT32F403A    50  ├── PA15 (UP)
-   PA6  (BUZZER)    ──┤ 22       (LQFP-64)    51  ├── PC10 (BLE WAKE)
-   PC4..5 (LCD Bus) ──┤ 24..25    240 MHz     52..54├ PC11/12/PD2 (LCD)
-   PB0  (BAT ADC)   ──┤ 26                    55  ├── PB3  (SPI3 SCK)
-   PB2  (PWR HOLD)  ──┤ 28                    56  ├── PB4  (SPI3 MISO)
-   PB10 (AHT SCL)   ──┤ 29                    57  ├── PB5  (SPI3 MOSI)
-   PB11 (AHT SDA)   ──┤ 30                    58  ├── PB6  (SPI3 CS)
-   PB13 (LCD RST)   ──┤ 34                    59  ├── PB7  (⚡HV 9kHz PWM)
-   PB14 (LCD Bus)   ──┤ 35                    61  ├── PB8  (BLE UART5 RX)
-   PB15 (LCD BL)    ──┤ 36                    62  ├── PB9  (BLE UART5 TX)
-   PC6  (LCD Bus)   ──┤ 37                    38  ├── PC7  (☢️GM PULSE)
-                      └───────────────────────────┘
-```
+<p align="center">
+  <img src="assets/pinout.png" alt="AT32F403ARGT7 LQFP-64 Verified Pinout" width="100%" />
+</p>
 
 ### 外设与 GPIO 完整映射表
 
@@ -214,7 +172,10 @@ python tools/flash_usb.py firmware/opennd1.bin
 
 ```text
 open-nd1/
-├── assets/hero.jpg                  # 实机运行头图
+├── assets/
+│   ├── hero.jpg                     # 实机运行头图
+│   ├── architecture.png             # 硬件系统架构框图 (1600×920)
+│   └── pinout.png                   # AT32F403ARGT7 LQFP-64 引脚定义图 (1600×980)
 ├── bootloader/                      # 16 KB 纯裸机 USB CDC 防变砖 Bootloader
 ├── firmware/                        # OpenND1 v3.7 主固件源码 (零 HAL / 零 RTOS)
 │   ├── main.c                       # UI、高压/计数、6MB 黑匣子、2MHz 休眠、串口菜单
